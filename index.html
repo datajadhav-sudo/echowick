@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Echowick</title>
+<meta name="description" content="Gather the shards. Light the lamp. Do not meet yourself. A time-loop game where every loop adds another you.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Echowick: do not meet yourself">
+<meta property="og:description" content="A time-loop game where every loop adds another you.">
+<meta property="og:url" content="https://datajadhav-sudo.github.io/echowick/">
+<meta property="og:image" content="https://datajadhav-sudo.github.io/echowick/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  :root { --bone:#e9e2d2; --dim:#a39d90; --ink:#0a0b0d; --lamp:#ffc873; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--ink); color:var(--bone); overflow:hidden;
+    font-family:"Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif; }
+  #stage { position:fixed; inset:0; display:grid; place-items:center; touch-action:none; }
+  #frame { position:relative; width:min(100vw,160vh); width:min(100vw,160dvh); aspect-ratio:960/600; }
+  canvas { width:100%; height:100%; display:block; }
+  #overlay { position:fixed; inset:0; display:flex; overflow:auto; padding:24px;
+    background:rgba(7,8,10,.84); }
+  #overlay[hidden] { display:none; }
+  #card { margin:auto; width:min(620px,100%); }
+  h1 { font-weight:400; font-size:clamp(38px,9vw,84px); line-height:1; margin:0 0 18px; letter-spacing:-.02em; }
+  #card p { font-size:18px; line-height:1.5; margin:0 0 14px; max-width:56ch; }
+  #card .rule { color:var(--lamp); }
+  #card dl { display:grid; grid-template-columns:auto 1fr; gap:6px 18px; margin:20px 0; font-size:16px; }
+  dt { color:var(--lamp); } dd { margin:0; color:var(--dim); }
+  button { font:inherit; color:var(--ink); background:var(--lamp); border:0; border-radius:3px;
+    padding:12px 24px; font-size:18px; cursor:pointer; margin-top:8px; }
+  button:hover { background:#ffdca3; }
+  button:focus-visible { outline:3px solid var(--bone); outline-offset:3px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; align-items:center; }
+  .row button, .row a { margin:0; padding:9px 15px; font-size:16px; line-height:1.3; border-radius:3px; text-decoration:none;
+    color:var(--bone); background:#25282d; border:1px solid #5b5e64; cursor:pointer; }
+  .row button:hover, .row a:hover { background:#363a41; }
+  .row a:focus-visible { outline:3px solid var(--bone); outline-offset:3px; }
+  .row a.sub { color:#fff; background:#b3261e; border-color:#b3261e; } .row a.sub:hover { background:#cf3a31; }
+  #shot { display:block; width:min(250px,60vw); height:auto; margin:4px 0 0; }
+  #touch { position:fixed; right:max(12px,env(safe-area-inset-right)); bottom:max(12px,env(safe-area-inset-bottom)); display:none; gap:10px; }
+  #touch button { margin:0; min-width:64px; min-height:56px; padding:8px 12px; font-size:15px;
+    background:rgba(20,22,26,.8); color:var(--bone); border:1px solid #777; touch-action:none; user-select:none; -webkit-user-select:none; }
+  body.touch #touch.on { display:flex; flex-direction:column; }
+  #rotate { position:fixed; inset:0; display:none; place-items:center; text-align:center; padding:32px; background:var(--ink); font-size:24px; }
+  @media (orientation:portrait) and (max-width:600px) { body.touch #overlay[hidden] + #rotate { display:grid; } }
+  @media (max-height:480px) { h1 { font-size:48px; margin-bottom:10px; } #overlay { padding:14px 24px; } #card p { margin-bottom:8px; } }
+</style>
+</head>
+<body>
+<div id="stage"><div id="frame"><canvas id="c" aria-label="Echowick game screen"></canvas></div></div>
+<div id="touch"><button id="tPrev">Earlier</button><button id="tNext">Later</button><button id="tRew">Unwind</button><button id="tPause">Pause</button></div>
+<div id="overlay" role="dialog" aria-live="polite"><div id="card"></div></div>
+<div id="rotate">Turn your phone sideways to play</div>
+<script>
+"use strict";
+/* ---------- your links: fill these in ---------- */
+const GAME_URL="https://datajadhav-sudo.github.io/echowick/";     // where the game is hosted, e.g. "https://example.com/echowick". Empty = use the page's own address
+const CHANNEL_URL="";  // your channel, e.g. "https://www.youtube.com/@yourname". Empty = no Subscribe button
+
+/* ---------- constants ---------- */
+const W=960,H=600,TOP=40,T=40,COLS=24,ROWS=14,DT=1/60,R=11,SPEED=188,LOOPS=5,MAXE=4;
+const ERAS=[
+  {name:"THEN", num:"I",   main:"#e0a852", floor:"#4a3b24", floor2:"#544329", wall:"#1f2415", top:"#59612f", dark:"20,13,5",  hz:55},
+  {name:"NOW",  num:"II",  main:"#6fc3d1", floor:"#263c45", floor2:"#2c454e", wall:"#0e1a20", top:"#46626d", dark:"3,11,17",  hz:49},
+  {name:"AFTER",num:"III", main:"#ee6a5b", floor:"#40282a", floor2:"#4a2e2f", wall:"#170c0f", top:"#6f4442", dark:"17,4,6",   hz:41.2}];
+const MODS={
+  none:   ["The First Bell","Your past selves walk again. Do not touch them."],
+  fog:    ["The Fog Bell","The dark presses closer. Your echoes carry light."],
+  drift:  ["The Cracked Bell","The hour slips. Every five seconds, the age changes by itself."],
+  reverse:["The Backward Bell","Your echoes now walk from their end to their beginning."]};
+const LINES=[
+  "The church bell rings once. It has not finished ringing.",
+  "Someone lit the lamps before you. Someone with your hands.",
+  "There are fresh footprints. They fit your boots.",
+  "You remember this street from tomorrow.",
+  "The last lamp is always the first."];
+const $=id=>document.getElementById(id), cv=$("c"), g=cv.getContext("2d");
+const calm=matchMedia("(prefers-reduced-motion: reduce)").matches;
+let touch=matchMedia("(pointer: coarse)").matches||(navigator.maxTouchPoints>0&&Math.min(innerWidth,innerHeight)<600);
+const setTouch=()=>{touch=true;document.body.classList.add("touch");}; if(touch) setTouch();
+addEventListener("touchstart",setTouch,{once:true,passive:true});
+const sideways=()=>touch&&innerHeight>innerWidth&&innerWidth<=600;
+let rnd=Math.random; const ri=n=>Math.floor(rnd()*n), clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+
+/* ---------- state ---------- */
+let mode="menu", cycle=0, loop=0, score=0, best=0, energy=MAXE, mods=[];
+let maps=[], art=[], commons=[], echoes=[], shades=[], shards=[], mask=0, door=null;
+let p={x:0,y:0,era:1,a:0,walk:0}, hist=[], limit=24, grace=0, cd=0;
+let dead="", rewinding=false, trans=0, time=0, glitch=0, shake=0, toast="", toastT=0, seenEnd=false;
+let parts=[], walked=false; const teaching=()=>cycle==0&&loop==0;
+try{ best=+localStorage.getItem("echowick-best")||0; }catch(e){}
+
+/* ---------- world ---------- */
+function genEra(kind,shared){
+  const m=Array.from({length:ROWS},(_,y)=>Array.from({length:COLS},(_,x)=>x==0||y==0||x==COLS-1||y==ROWS-1?1:0));
+  const box=(x,y,w,h)=>{for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++)if(m[j]&&i<COLS)m[j][i]=1;};
+  shared.forEach(b=>box(...b));
+  if(kind==0) for(let i=0;i<34;i++) box(1+ri(COLS-2),1+ri(ROWS-2),1,1);
+  if(kind==1) for(let i=0;i<7;i++) box(2+ri(COLS-6),2+ri(ROWS-5),2+ri(2),2);
+  if(kind==2) for(let i=0;i<9;i++){const x=2+ri(COLS-6),y=2+ri(ROWS-6); rnd()<.5?box(x,y,3,1):box(x,y,1,3);}
+  // keep only the largest open region, so everything open is reachable
+  const seen=new Set(); let big=[];
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    if(m[y][x]||seen.has(y*COLS+x)) continue;
+    const q=[[x,y]]; seen.add(y*COLS+x);
+    for(let i=0;i<q.length;i++) for(const [a,b] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      const nx=q[i][0]+a,ny=q[i][1]+b,k=ny*COLS+nx;
+      if(!m[ny][nx]&&!seen.has(k)){seen.add(k);q.push([nx,ny]);}
+    }
+    if(q.length>big.length) big=q;
+  }
+  const keep=new Set(big.map(([x,y])=>y*COLS+x));
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++) if(!keep.has(y*COLS+x)) m[y][x]=1;
+  m.open=big.map(([x,y])=>({x:x*T+T/2,y:y*T+T/2}));
+  return m;
+}
+function genWorld(){
+  do{
+    const shared=Array.from({length:4},()=>[3+ri(COLS-7),2+ri(ROWS-5),1+ri(2),1+ri(2)]);
+    maps=[0,1,2].map(k=>genEra(k,shared)); commons=[];
+    for(let y=1;y<ROWS-1;y++)for(let x=1;x<COLS-1;x++)
+      if(maps.every(m=>!m[y][x])) commons.push({x:x*T+T/2,y:y*T+T/2});
+  }while(commons.length<70||maps.some(m=>m.open.length<150));
+  art=maps.map(paintMap);
+}
+function paintMap(m,k){
+  const c=document.createElement("canvas"); c.width=W*2; c.height=ROWS*T*2;
+  const q=c.getContext("2d"), E=ERAS[k]; q.scale(2,2);
+  q.fillStyle=E.floor; q.fillRect(0,0,W,ROWS*T);
+  for(let i=0;i<900;i++){ q.globalAlpha=.5; q.fillStyle=rnd()<.6?E.floor2:E.wall;
+    const x=rnd()*W,y=rnd()*ROWS*T; q.fillRect(x,y,k==1?14:2+rnd()*4,k==0?4:1.5); }
+  q.globalAlpha=1;
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){ if(!m[y][x]) continue;
+    const X=x*T,Y=y*T,below=y<ROWS-1&&!m[y+1][x];
+    if(k==0){ // woods
+      q.fillStyle=E.wall; q.fillRect(X,Y,T,T);
+      for(let i=0;i<5;i++){ q.fillStyle=i%2?E.top:"#3c4522"; q.beginPath();
+        q.arc(X+8+rnd()*24,Y+8+rnd()*22,6+rnd()*6,0,7); q.fill(); }
+    }else if(k==1){ // slate roofs
+      q.fillStyle=E.top; q.fillRect(X,Y,T,T); q.strokeStyle="#324a54"; q.lineWidth=1;
+      for(let i=0;i<4;i++){ q.beginPath(); q.moveTo(X,Y+i*10+.5); q.lineTo(X+T,Y+i*10+.5); q.stroke();
+        q.beginPath(); q.moveTo(X+(i%2?10:26),Y+i*10); q.lineTo(X+(i%2?10:26),Y+i*10+10); q.stroke(); }
+      if(below){ q.fillStyle=E.wall; q.fillRect(X,Y+26,T,14);
+        if(rnd()<.45){ q.fillStyle="#f3cf86"; q.fillRect(X+15,Y+29,9,7); } }
+    }else{ // cracked ruins
+      q.fillStyle=E.top; q.fillRect(X,Y,T,T); q.fillStyle=E.wall; if(below) q.fillRect(X,Y+28,T,12);
+      q.strokeStyle=E.wall; q.lineWidth=1.5; q.beginPath(); q.moveTo(X+rnd()*T,Y);
+      q.lineTo(X+10+rnd()*20,Y+14); q.lineTo(X+rnd()*T,Y+28); q.stroke();
+    }
+  }
+  return c;
+}
+function solid(e,x,y,r=R){
+  for(let j=Math.floor((y-r)/T);j<=Math.floor((y+r)/T);j++)
+    for(let i=Math.floor((x-r)/T);i<=Math.floor((x+r)/T);i++){
+      if(maps[e][j]&&maps[e][j][i]===0) continue;
+      const cx=clamp(x,i*T,i*T+T),cy=clamp(y,j*T,j*T+T);
+      if((x-cx)**2+(y-cy)**2<r*r) return true;
+    }
+  return false;
+}
+
+/* ---------- shared towns: the same seed always builds the same town ---------- */
+const query=new URLSearchParams(location.search), num=k=>{const v=+query.get(k);return Number.isSafeInteger(v)&&v>0&&v<1e10?v:0;};
+let seed=num("h"), target=seed?num("s"):0, fixed=!!seed, daily=false, beaten=false;
+const today=()=>Math.floor(Date.now()/864e5);
+function seeded(n){ n>>>=0; return ()=>{ n=n+0x6D2B79F5|0; let t=Math.imul(n^n>>>15,1|n); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+const useSeed=k=>{ rnd=seeded(Math.imul(seed%4294967296,2654435761)+cycle*1009+loop*31+k); };
+function playDaily(){ seed=7e9+today(); fixed=true; daily=true; target=0; newGame(); }
+function playNew(){ fixed=false; daily=false; target=0; newGame(); }
+function markDaily(){ // returns how many days in a row
+  if(!daily) return 0;
+  try{ const d=JSON.parse(localStorage.getItem("echowick-daily")||"{}"), n=today();
+    const streak=d.day===n?d.streak:d.day===n-1?d.streak+1:1;
+    localStorage.setItem("echowick-daily",JSON.stringify({day:n,streak})); return streak; }catch(e){ return 1; }
+}
+
+/* ---------- flow ---------- */
+function newGame(){ if(!fixed) seed=1+Math.floor(Math.random()*4e9); beaten=false; walked=false; cycle=0; loop=0; score=0; energy=MAXE; seenEnd=false; startCycle(); }
+function startCycle(){
+  loop=0; echoes=[]; energy=MAXE; useSeed(1);
+  const pool=["fog","drift","reverse"];
+  mods=cycle==0?[]:cycle<4?[pool[cycle-1]]:(pool.splice(ri(3),1),pool);
+  genWorld(); Object.assign(p,commons[ri(commons.length)],{era:1});
+  startLoop();
+}
+function startLoop(){ useSeed(2);
+  hist=[]; mask=0; dead=""; grace=1.3; cd=0; parts=[]; limit=teaching()?60:Math.max(18,24-cycle);
+  const far=commons.filter(c=>dist(c,p)>340); door=(far.length?far:commons)[ri((far.length?far:commons).length)];
+  shards=[]; const n=3+(cycle>=2?1:0);
+  for(let i=0;i<n;i++){
+    const e=i%3; let c,tries=0;
+    do c=maps[e].open[ri(maps[e].open.length)];
+    while(++tries<600&&(dist(c,p)<120||(teaching()&&e==1&&dist(c,p)>240)||dist(c,door)<70||shards.some(s=>dist(s,c)<130)));
+    shards.push({x:c.x,y:c.y,era:e});
+  }
+  shades=[]; const k=Math.min(5,cycle+(loop>=2?1:0));
+  for(let i=0;i<k;i++) shades.push(spawnShade(i*1.2));
+  toastT=0;
+  if(cycle==0&&loop==1) say("The grey figure is you, one loop ago. Do not touch it.",6);
+  else if(cycle==0&&loop==2) say("Black shades hunt you. Lead them into a past self's light.",6);
+  else if(!teaching()) say(LINES[loop%LINES.length]);
+  rnd=Math.random; mode="play"; $("touch").classList.add("on");
+}
+function spawnShade(wait){
+  const c=[[60,60],[W-60,60],[60,ROWS*T-60],[W-60,ROWS*T-60]].map(([x,y])=>({x,y})).filter(c=>dist(c,p)>330);
+  return {...c[ri(c.length)],era:p.era,lag:0,wait};
+}
+function say(s,t=3){ toast=s; toastT=t; }
+// during the first loop: what to do right now, and where
+function guide(){
+  if(mode!="play"||!teaching()||dead||rewinding) return null;
+  const left=shards.filter((s,i)=>!(mask&1<<i)), near=left.filter(s=>s.era==p.era).sort((a,b)=>dist(a,p)-dist(b,p))[0];
+  if(near) return {at:near,msg:walked?"Follow the arrow to the glowing shard":touch?"Drag anywhere to walk to the glowing shard":"Walk to the glowing shard with WASD or the arrow keys"};
+  if(!left.length) return {at:door,msg:"Now light the street lamp"};
+  const s=left[0], later=(s.era-p.era+3)%3==1;
+  return {msg:(touch?`Tap ${later?"Later":"Earlier"}`:`Press ${later?"E":"Q"}`)+` to shift to ${ERAS[s.era].name}. Another shard is there.`};
+}
+function finishLoop(){
+  score+=250+Math.floor(Math.min(24,limit-hist.length*DT))*20;
+  echoes.push(hist.map(h=>({x:h.x,y:h.y,era:h.era,a:h.a})));
+  energy=Math.min(MAXE,energy+1.2); trans=1.3; mode="trans"; rewinding=false; sfx("loop");
+}
+function afterTrans(){
+  p.x=door.x; p.y=door.y; if(++loop<LOOPS) return startLoop();
+  cycle++; score+=1000; saveBest(); $("touch").classList.remove("on"); mode="card";
+  if(cycle==4&&!seenEnd){ seenEnd=true;
+    return card("The first lamp",["The fourth bell falls silent, and the street is quiet. Every echo has gone out.",
+      "One lamp at the end of the lane is still dark. You raise your flame to it, and far away a church bell begins to ring.",
+      "So that is who started the hour. You had better go and finish it."],"Go round again",startCycle), sharing(cycle*LOOPS,"I reached the end of the hour.");
+  }
+  const next=cycle<4?["fog","drift","reverse"][cycle-1]:null;
+  card(next?MODS[next][0]:"Deeper still",[next?MODS[next][1]:"Two laws of the hour break at once.","The old echoes are gone. The town has rearranged itself."],"Light the lantern",startCycle);
+}
+function die(why){ dead=why; shake=calm?0:12; sfx("die"); burst(p.x,p.y,"#fff",24); }
+function gameOver(){
+  mode="over"; const old=best, closed=cycle*LOOPS+loop, streak=markDaily(); saveBest(); $("touch").classList.remove("on");
+  const lines=[`${score} points, ${closed} ${closed==1?"loop":"loops"} closed. ${score>old?"That is a new best.":"Your best is "+best+"."}`];
+  if(target) lines.push(score>target?`You beat your friend's ${target}. Send it back to them.`:`Your friend is still ahead by ${target-score+1}.`);
+  if(streak) lines.push(`Today's town: day ${streak} in a row. A new one opens tomorrow.`);
+  card("The hour keeps you",lines,fixed?"Try this town again":"Begin again",newGame);
+  sharing(closed,dead); if(fixed) addButton("New town",playNew);
+}
+function saveBest(){ if(score>best){best=score; try{localStorage.setItem("echowick-best",best);}catch(e){}} }
+
+/* ---------- simulation ---------- */
+const keys={};
+function shift(d,auto){
+  if(mode!="play"||dead||rewinding||(!auto&&cd>0)) return;
+  const e=(p.era+d+3)%3;
+  for(const r of [0,6,12,18,24,30]) for(let i=0;i<(r?12:1);i++){
+    const x=p.x+Math.cos(i*Math.PI/6)*r,y=p.y+Math.sin(i*Math.PI/6)*r;
+    if(!solid(e,x,y)){ p.x=x;p.y=y;p.era=e; cd=.3; glitch=1; sfx("shift"); burst(x,y,ERAS[e].main,14); return; }
+  }
+  if(!auto){ say(`Something solid stands here in ${ERAS[e].name}.`); sfx("no"); }
+}
+function echoAt(ec,t){ const i=mods.includes("reverse")?ec.length-1-t:t; return ec[i]; }
+function snap(){ return {x:p.x,y:p.y,era:p.era,a:p.a,mask,score,shades:shades.map(s=>({...s}))}; }
+function restore(h){ p.x=h.x;p.y=h.y;p.era=h.era;p.a=h.a;mask=h.mask;score=h.score;shades=h.shades.map(s=>({...s})); }
+function step(){
+  time+=DT; glitch=Math.max(0,glitch-DT*3.5); shake*=.88; toastT-=DT; cd-=DT;
+  for(const q of parts){q.x+=q.vx*DT;q.y+=q.vy*DT;q.l-=DT;} parts=parts.filter(q=>q.l>0);
+  if(mode=="trans"){ trans-=DT; if(trans<=0) afterTrans(); return; }
+  if(mode!="play"||sideways()) return;
+  const want=keys.Space||keys.touchRew;
+  if(want&&energy>0&&hist.length>1){
+    if(!rewinding){rewinding=true;sfx("rewind");}
+    dead=""; for(let i=0;i<2&&hist.length>1;i++) hist.pop();
+    restore(hist[hist.length-1]); energy=Math.max(0,energy-2*DT); grace=.5; return;
+  }
+  rewinding=false;
+  if(dead){ if(energy<.15) gameOver(); return; }
+  grace-=DT;
+  let dx=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0), dy=(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0);
+  if(stick){dx=stick.dx;dy=stick.dy;}
+  const l=Math.hypot(dx,dy);
+  if(l>.1){ walked=true; const f=SPEED*DT/Math.max(1,l); p.a=Math.atan2(dy,dx); p.walk+=DT*11;
+    if(!solid(p.era,p.x+dx*f,p.y)) p.x+=dx*f;
+    if(!solid(p.era,p.x,p.y+dy*f)) p.y+=dy*f; }
+  const t=hist.length;
+  if(mods.includes("drift")&&t>0&&t%300==0) shift(1,true);
+  shards.forEach((s,i)=>{ if(!(mask&1<<i)&&s.era==p.era&&dist(s,p)<26){ mask|=1<<i; score+=100; sfx("shard",i); burst(s.x,s.y,ERAS[s.era].main,20);
+    if(mask==(1<<shards.length)-1) if(!teaching()) say("Now light the street lamp."); }});
+  const live=echoes.map(e=>echoAt(e,t)).filter(Boolean);
+  for(const e of live) if(grace<=0&&e.era==p.era&&dist(e,p)<20){ hist.push(snap()); return die("You met yourself. The hour does not allow it."); }
+  for(let i=0;i<shades.length;i++){ const s=shades[i];
+    if(s.wait>0){s.wait-=DT;continue;}
+    if(s.era!=p.era){ s.lag+=DT; if(s.lag>1.6){s.era=p.era;s.lag=0;} } else s.lag=0;
+    const d=dist(s,p)||1,v=(56+6*cycle)*DT; s.x+=(p.x-s.x)/d*v; s.y+=(p.y-s.y)/d*v;
+    if(live.some(e=>e.era==s.era&&dist(e,s)<68)){ score+=50; burst(s.x,s.y,"#ffc873",22); sfx("burn"); shades[i]=spawnShade(3); continue; }
+    if(grace<=0&&s.era==p.era&&d<21){ hist.push(snap()); return die("A shade put out your lantern."); }
+  }
+  if(target&&!beaten&&score>target){ beaten=true; say("You have passed your friend's score."); }
+  hist.push(snap());
+  if(mask==(1<<shards.length)-1&&dist(door,p)<24) return finishLoop();
+  const left=limit-hist.length*DT;
+  if(hist.length%(left<6?30:60)==0) sfx("tick");
+  if(left<=0) die("The hour closed with you inside it.");
+}
+function burst(x,y,c,n){ for(let i=0;i<n;i++){const a=rnd()*7,v=30+rnd()*130;parts.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:.3+rnd()*.5,c});} }
+
+/* ---------- drawing ---------- */
+const lightC=document.createElement("canvas"); lightC.width=480; lightC.height=280; const lg=lightC.getContext("2d");
+const motes=Array.from({length:90},()=>({x:rnd()*W,y:rnd()*560,s:.4+rnd()}));
+function figure(x,y,a,cloak,alpha,scarf){
+  g.save(); g.translate(x,y); g.globalAlpha=alpha;
+  g.fillStyle="rgba(0,0,0,.4)"; g.beginPath(); g.ellipse(0,5,13,9,0,0,7); g.fill();
+  g.rotate(a); const w=Math.sin(p.walk)*2;
+  g.fillStyle=cloak; g.beginPath(); g.moveTo(9,0); g.quadraticCurveTo(4,-13,-9,-10+w); g.lineTo(-13,w); g.lineTo(-9,10+w); g.quadraticCurveTo(4,13,9,0); g.fill();
+  g.strokeStyle=scarf; g.lineWidth=3; g.beginPath(); g.arc(0,0,6,1.9,4.4); g.lineTo(-15,-3-w); g.stroke();
+  g.fillStyle="#171614"; g.beginPath(); g.arc(2,0,4,0,7); g.fill();
+  g.fillStyle="#ffdf9e"; g.beginPath(); g.arc(11,8,3.2,0,7); g.fill(); g.restore();
+}
+function glow(x,y,r,c,a){ const q=g.createRadialGradient(x,y,0,x,y,r); q.addColorStop(0,c); q.addColorStop(1,"transparent"); g.globalAlpha=a; g.fillStyle=q; g.fillRect(x-r,y-r,r*2,r*2); g.globalAlpha=1; }
+function text(s,x,y,size,c,al="left"){ g.font=size+'px "Palatino Linotype",Palatino,Georgia,serif'; g.textAlign=al; g.fillStyle=c; g.fillText(s,x,y); }
+function draw(){
+  const S=cv.width/W; g.setTransform(S,0,0,S,0,0); g.fillStyle="#0a0b0d"; g.fillRect(0,0,W,H);
+  if(!art.length) return;
+  const E=ERAS[p.era];
+  g.save(); g.beginPath(); g.rect(0,TOP,W,560); g.clip();
+  g.translate((rnd()-.5)*shake,TOP+(rnd()-.5)*shake);
+  g.drawImage(art[p.era],0,0,W,560);
+  let t=hist.length, reverseTrans=mode=="trans";
+  const live=echoes.map(e=>{ if(reverseTrans) return {e,h:e[Math.floor(clamp(trans/1.3,0,.999)*e.length)]}; return {e,h:echoAt(e,t)}; }).filter(o=>o.h);
+  // darkness
+  const fog=mods.includes("fog");
+  lg.globalCompositeOperation="source-over"; lg.clearRect(0,0,480,280); lg.fillStyle=`rgba(${E.dark},${fog?.95:.7})`; lg.fillRect(0,0,480,280);
+  lg.globalCompositeOperation="destination-out";
+  const hole=(x,y,r)=>{x/=2;y/=2;r/=2;const q=lg.createRadialGradient(x,y,0,x,y,r);q.addColorStop(0,"rgba(0,0,0,.95)");q.addColorStop(.5,"rgba(0,0,0,.6)");q.addColorStop(1,"transparent");lg.fillStyle=q;lg.fillRect(x-r,y-r,r*2,r*2);};
+  hole(p.x,p.y,(fog?150:235)+Math.sin(time*9)*4);
+  live.forEach(o=>{if(o.h.era==p.era)hole(o.h.x,o.h.y,130);}); hole(door.x,door.y,80);
+  g.drawImage(lightC,0,0,W,560);
+  g.globalCompositeOperation="lighter"; glow(p.x,p.y,150,"#7a4c18",.55);
+  live.forEach(o=>{if(o.h.era==p.era)glow(o.h.x,o.h.y,68,"#8a5a20",.6);}); g.globalCompositeOperation="source-over";
+  // door
+  const open=mask==(1<<shards.length)-1;
+  g.save(); g.translate(door.x,door.y); g.strokeStyle=open?"#ffe2a8":"#8b877d"; g.lineWidth=open?3:1.5;
+  if(open) glow(0,0,60+Math.sin(time*6)*8,"#ffc873",.7);
+  g.beginPath(); g.moveTo(0,18); g.lineTo(0,-6); g.moveTo(-8,18); g.lineTo(8,18); g.moveTo(-10,-22); g.lineTo(0,-30); g.lineTo(10,-22); g.lineTo(6,-6); g.lineTo(-6,-6); g.closePath(); g.fillStyle=open?"#ffc873":"#22221f"; g.fill(); g.stroke(); g.restore();
+  // shards
+  shards.forEach((s,i)=>{ if(mask&1<<i) return; const here=s.era==p.era,c=ERAS[s.era].main; g.save(); g.translate(s.x,s.y+(here?Math.sin(time*3+i)*3:0));
+    if(here) glow(0,0,40,c,.6); g.globalAlpha=here?1:.6; g.beginPath(); g.moveTo(0,-14); g.lineTo(9,0); g.lineTo(0,14); g.lineTo(-9,0); g.closePath();
+    if(here){g.fillStyle=c;g.fill();} else {g.setLineDash([3,3]);g.strokeStyle=c;g.lineWidth=1.5;g.stroke();}
+    text(ERAS[s.era].num,14,5,14,c); g.restore(); });
+  // echoes and where they are about to go
+  live.forEach(o=>{ const here=o.h.era==p.era;
+    if(!reverseTrans) for(let k=8;k<=48;k+=8){ const n=echoAt(o.e,t+k); if(n&&n.era==p.era){ g.globalAlpha=.7-k/90; g.fillStyle="#ffc873"; g.beginPath(); g.arc(n.x,n.y,2.2,0,7); g.fill(); } }
+    g.globalAlpha=1; figure(o.h.x,o.h.y,o.h.a,"#77716a",here?.95:.2,"#b0483f"); });
+  // shades
+  shades.forEach((s,i)=>{ if(s.wait>0) return; const here=s.era==p.era; g.save(); g.translate(s.x,s.y); g.globalAlpha=here?.95:.25; g.fillStyle="#050506"; g.strokeStyle=E.main; g.lineWidth=1;
+    g.beginPath(); for(let k=0;k<=18;k++){const a=k/18*Math.PI*2,r=15+Math.sin(a*5+time*7+i)*4; g.lineTo(Math.cos(a)*r,Math.sin(a)*r);} g.closePath(); g.fill(); g.stroke();
+    const a=Math.atan2(p.y-s.y,p.x-s.x); g.fillStyle="#fff"; g.beginPath(); g.arc(Math.cos(a)*5-3,Math.sin(a)*5,1.8,0,7); g.arc(Math.cos(a)*5+4,Math.sin(a)*5,1.8,0,7); g.fill(); g.restore(); });
+  if(!reverseTrans) figure(p.x,p.y,p.a,"#efe7d6",grace>0&&Math.floor(time*12)%2?.55:1,"#2f9c95");
+  const tip=guide();
+  if(tip&&tip.at&&dist(tip.at,p)>45){ const a=Math.atan2(tip.at.y-p.y,tip.at.x-p.x),r=34+Math.sin(time*7)*4; g.save(); g.translate(p.x+Math.cos(a)*r,p.y+Math.sin(a)*r); g.rotate(a);
+    g.fillStyle="#ffc873"; g.beginPath(); g.moveTo(13,0); g.lineTo(-6,-9); g.lineTo(-2,0); g.lineTo(-6,9); g.closePath(); g.fill(); g.restore(); }
+  // weather belongs to the age
+  g.fillStyle=g.strokeStyle=E.main; g.globalAlpha=.3; g.lineWidth=1;
+  for(const m of motes){ const dir=rewinding||reverseTrans?-1:1;
+    if(p.era==1){ m.y+=dir*7*m.s; g.beginPath(); g.moveTo(m.x,m.y); g.lineTo(m.x-1,m.y+9); g.stroke(); }
+    else { m.y+=dir*(p.era==0?.4:-.7)*m.s; m.x+=Math.sin(time+m.s*9)*.5; g.fillRect(m.x,m.y,2*m.s+1,2*m.s+1); }
+    m.y=(m.y+560)%560; m.x=(m.x+W)%W; }
+  for(const q of parts){ g.globalAlpha=clamp(q.l*2,0,1); g.fillStyle=q.c; g.fillRect(q.x-2,q.y-2,4,4); } g.globalAlpha=1;
+  g.restore();
+  // time tearing: displace strips of the finished picture
+  const tear=calm?0:rewinding||reverseTrans?.7:glitch;
+  if(tear>.05) for(let i=0;i<9;i++){ const y=TOP+rnd()*540,h=4+rnd()*22; g.drawImage(cv,0,y*S,cv.width,h*S,(rnd()-.5)*46*tear,y,W,h); }
+  if(rewinding||reverseTrans){ g.fillStyle="rgba(190,220,225,.09)"; g.fillRect(0,TOP,W,560); }
+  hud(E,t);
+  const line=toastT>0?toast:tip?tip.msg:"";
+  if(line&&!dead){ g.globalAlpha=tip?1:clamp(toastT,0,1); g.fillStyle="rgba(8,9,11,.75)"; g.fillRect(0,H-46,W,46); text(line,W/2,H-16,23,"#e9e2d2","center"); g.globalAlpha=1; }
+  if(dead&&mode=="play"){ g.fillStyle="rgba(8,6,8,.72)"; g.fillRect(0,230,W,140); text(dead,W/2,290,30,"#fff","center");
+    text(energy>=.15?(touch?"Hold Unwind to take it back":"Hold Space to take it back"):"There is no time left to take it back",W/2,330,20,"#ffc873","center"); }
+  if(mode=="pause"){ g.fillStyle="rgba(8,9,11,.75)"; g.fillRect(0,TOP,W,560); text("Paused",W/2,300,44,"#e9e2d2","center"); text((touch?"Tap to return":"Press P or click to return"),W/2,338,20,"#ffc873","center"); }
+}
+function hud(E,t){
+  g.fillStyle="#0a0b0d"; g.fillRect(0,0,W,TOP);
+  text(`Bell ${cycle+1}`,14,26,18,"#e9e2d2");
+  for(let i=0;i<LOOPS;i++){ g.beginPath(); g.arc(86+i*16,20,5,0,7); g.fillStyle=g.strokeStyle="#ffc873"; g.lineWidth=1.3; i<loop?g.fill():g.stroke(); if(i==loop){g.beginPath();g.arc(86+i*16,20,2,0,7);g.fill();} }
+  ERAS.forEach((e,i)=>{ const x=250+i*82,on=i==p.era; if(on){g.fillStyle=e.main;g.fillRect(x-38,6,76,28);} text(e.name,x,26,16,on?"#0a0b0d":e.main,"center"); });
+  const left=mode=="trans"?limit*(1-trans/1.3):Math.max(0,limit-t*DT), warn=left<6;
+  text(left.toFixed(1),W/2+42,29,26,warn?"#ff8172":"#e9e2d2","center");
+  text("Unwind",580,26,16,"#a39d90"); g.fillStyle="#2a2c31"; g.fillRect(652,14,130,12); g.fillStyle="#6fc3d1"; g.fillRect(652,14,130*energy/MAXE,12);
+  text(target?`${score} / ${target}`:`${score}`,W-14,27,20,"#e9e2d2","right");
+}
+
+/* ---------- sound, all synthesised ---------- */
+let ac,master,drone=[],muted=false;
+function initAudio(){ if(ac){ac.resume();return;} try{
+  ac=new (window.AudioContext||window.webkitAudioContext)(); master=ac.createGain(); master.gain.value=.5; master.connect(ac.destination);
+  const f=ac.createBiquadFilter(); f.type="lowpass"; f.frequency.value=260; const v=ac.createGain(); v.gain.value=.16; f.connect(v).connect(master);
+  [1,1.503,2.01].forEach((m,i)=>{const o=ac.createOscillator();o.type=i?"sawtooth":"triangle";o.frequency.value=49*m;o.connect(f);o.start();drone.push([o,m]);});
+  }catch(e){ac=null;} }
+function note(f,f2,d,v,type="sine",at=0){ const o=ac.createOscillator(),a=ac.createGain(),n=ac.currentTime+at; o.type=type; o.frequency.setValueAtTime(f,n); o.frequency.exponentialRampToValueAtTime(f2,n+d);
+  a.gain.setValueAtTime(.0001,n); a.gain.linearRampToValueAtTime(v,n+.008); a.gain.exponentialRampToValueAtTime(.0001,n+d); o.connect(a).connect(master); o.start(n); o.stop(n+d+.02); }
+function sfx(k,i=0){ if(!ac) return;
+  if(k=="tick") note(1500,900,.04,.09,"square");
+  if(k=="shift"){ note(90,480,.28,.2,"sawtooth"); drone.forEach(([o,m])=>o.frequency.setTargetAtTime(ERAS[p.era].hz*m,ac.currentTime,.12)); }
+  if(k=="shard"){ const f=[440,523,659,784][i%4]; note(f,f,.9,.2); note(f*2.76,f*2.76,.5,.07); }
+  if(k=="die"){ note(130,28,1.1,.55,"sawtooth"); note(61,30,1.5,.5); }
+  if(k=="rewind") note(900,110,.5,.13,"sawtooth");
+  if(k=="loop") [784,659,523,392,262].forEach((f,j)=>note(f,f*.98,.6,.14,"triangle",j*.13));
+  if(k=="burn") note(300,1400,.25,.12,"triangle");
+  if(k=="no") note(110,90,.12,.18,"square"); }
+
+/* ---------- input and menus ---------- */
+function begin(b,fn){ initAudio(); for(const k in keys)keys[k]=false; $("overlay").hidden=true; b.blur(); fn(); }
+function row(){ const r=document.createElement("div"); r.className="row"; $("card").append(r); return r; }
+function addButton(label,fn,r=$("card").querySelector(".row.more")){
+  if(!r){r=row();r.classList.add("more");} const b=document.createElement("button"); b.textContent=label; b.onclick=()=>begin(b,fn); r.append(b); }
+
+/* ---------- sharing ---------- */
+function gameLink(points){ const base=GAME_URL||(location.protocol.startsWith("http")?location.origin+location.pathname:""); if(!base) return "";
+  const u=new URL(base); u.searchParams.set("h",seed); if(points) u.searchParams.set("s",points); return u.href; }
+function picture(closed,line){ // every path walked under this bell, drawn over the town
+  const c=document.createElement("canvas"); c.width=1080; c.height=1080; const q=c.getContext("2d"), F='"Palatino Linotype",Palatino,Georgia,serif';
+  q.fillStyle="#0a0b0d"; q.fillRect(0,0,1080,1080);
+  const put=(s,x,y,z,col,al="left")=>{q.font=z+"px "+F;q.fillStyle=col;q.textAlign=al;q.fillText(s,x,y,1080-2*60);};
+  put("Echowick",60,130,96,"#e9e2d2"); put(line,60,190,32,"#a39d90");
+  q.save(); q.translate(0,235); q.scale(1080/W,1080/W); q.drawImage(art[1],0,0,W,560); q.fillStyle="rgba(5,8,11,.62)"; q.fillRect(0,0,W,560);
+  const paths=[...echoes]; if(mode=="over") paths.push(hist); q.lineWidth=4; q.lineCap=q.lineJoin="round";
+  for(const h of paths) if(h.length){ for(let i=0;i<h.length;){ const e=h[i].era; q.beginPath(); q.moveTo(h[i].x,h[i].y);
+      while(i<h.length&&h[i].era==e){q.lineTo(h[i].x,h[i].y);i++;} q.strokeStyle=ERAS[e].main; q.stroke(); }
+    const z=h[h.length-1]; q.fillStyle="#fff"; q.beginPath(); q.arc(z.x,z.y,8,0,7); q.fill(); }
+  q.restore();
+  put(String(score),60,985,110,"#ffc873"); put(`points, ${closed} ${closed==1?"loop":"loops"}`,60,1035,32,"#a39d90");
+  put("Can you beat me",1020,955,38,"#e9e2d2","right"); put("in the same town?",1020,1003,38,"#e9e2d2","right"); return c;
+}
+function sharing(closed,line){
+  const url=gameLink(score), msg=`I closed ${closed} ${closed==1?"loop":"loops"} in Echowick and scored ${score}. Can you beat me in the same town?`, full=url?msg+" "+url:msg;
+  const pic=picture(closed,line); let file=null;
+  pic.toBlob(b=>{ if(b) try{file=new File([b],"echowick.png",{type:"image/png"});}catch(e){} },"image/png");
+  pic.id="shot"; pic.setAttribute("role","img"); pic.setAttribute("aria-label","Picture of every path you walked"); $("card").querySelector("button").before(pic);
+  const r=row(), btn=(t,fn)=>{const b=document.createElement("button");b.textContent=t;b.onclick=()=>fn(b);r.append(b);},
+    link=(t,h,k="")=>{const a=document.createElement("a");a.textContent=t;a.href=h;a.target="_blank";a.rel="noopener";a.className=k;r.append(a);}, E=encodeURIComponent;
+  if(navigator.share) btn("Challenge a friend",async()=>{ const d={title:"Echowick",text:full}; if(file&&navigator.canShare&&navigator.canShare({files:[file]})) d.files=[file]; try{await navigator.share(d);}catch(e){} });
+  btn(url?"Copy challenge link":"Copy result",async b=>{ let ok=true; try{await navigator.clipboard.writeText(full);}catch(e){ const t=document.createElement("textarea"); t.value=full; $("card").append(t); t.select(); ok=document.execCommand("copy"); t.remove(); }
+    const was=b.textContent; b.textContent=ok?"Copied":"Could not copy"; setTimeout(()=>b.textContent=was,1600); });
+  btn("Save picture",()=>{ const a=document.createElement("a"); a.download="echowick.png"; a.href=pic.toDataURL("image/png"); a.click(); });
+  link("WhatsApp","https://wa.me/?text="+E(full)); link("X","https://twitter.com/intent/tweet?text="+E(full));
+  if(url){ link("Facebook","https://www.facebook.com/sharer/sharer.php?u="+E(url)); link("Reddit","https://www.reddit.com/submit?url="+E(url)+"&title="+E(msg)); }
+  if(CHANNEL_URL){ const u=new URL(CHANNEL_URL); if(/(^|\.)youtube\.com$/.test(u.hostname)) u.searchParams.set("sub_confirmation","1"); link("Subscribe",u.href,"sub"); }
+}
+function card(title,lines,btn,fn,extra=""){
+  const c=$("card"); c.innerHTML="<h1></h1><div></div>"+extra+"<button></button>"; c.querySelector("h1").textContent=title;
+  lines.forEach(s=>{const e=document.createElement("p");e.textContent=s;c.querySelector("div").append(e);});
+  const b=c.querySelector("button"); b.textContent=btn; b.onclick=()=>begin(b,fn);
+  $("overlay").hidden=false; setTimeout(()=>b.focus({preventScroll:true}),350);
+}
+function pause(){ if(mode=="play")mode="pause"; else if(mode=="pause")mode="play"; }
+addEventListener("keydown",e=>{
+  if(!$("overlay").hidden) return;
+  if(/^(Arrow|Space)/.test(e.code)) e.preventDefault();
+  if(e.repeat) return; keys[e.code]=true;
+  if(e.code=="KeyQ") shift(-1); if(e.code=="KeyE") shift(1);
+  if(/^Digit[123]$/.test(e.code)){ const d=+e.code[5]-1-p.era; if(d) shift(d); }
+  if(e.code=="KeyP"||e.code=="Escape") pause();
+  if(e.code=="KeyM"&&master){ muted=!muted; master.gain.value=muted?0:.5; say(muted?"Sound off":"Sound on"); }
+});
+addEventListener("keyup",e=>{keys[e.code]=false;});
+addEventListener("blur",()=>{for(const k in keys)keys[k]=false; stick=null; if(mode=="play")mode="pause";});
+let stick=null;
+$("stage").addEventListener("pointerdown",e=>{ if(mode=="pause") return pause(); if(mode!="play")return; stick={id:e.pointerId,x:e.clientX,y:e.clientY,dx:0,dy:0}; $("stage").setPointerCapture(e.pointerId); });
+$("stage").addEventListener("pointermove",e=>{ if(!stick||stick.id!=e.pointerId)return; const x=(e.clientX-stick.x)/45,y=(e.clientY-stick.y)/45,l=Math.max(1,Math.hypot(x,y)); stick.dx=x/l; stick.dy=y/l; });
+for(const n of ["pointerup","pointercancel"]) $("stage").addEventListener(n,e=>{if(stick&&stick.id==e.pointerId)stick=null;});
+$("tPrev").onpointerdown=()=>shift(-1); $("tNext").onpointerdown=()=>shift(1);
+$("tRew").onpointerdown=()=>{keys.touchRew=true;}; for(const n of ["onpointerup","onpointercancel","onpointerleave"]) $("tRew")[n]=()=>{keys.touchRew=false;};
+$("tPause").onclick=pause;
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&mode=="play")mode="pause";});
+$("touch").oncontextmenu=e=>e.preventDefault();
+function resize(){ const r=cv.getBoundingClientRect(),s=clamp(r.width*(devicePixelRatio||1)/W,.5,2); cv.width=Math.round(W*s); cv.height=Math.round(H*s); }
+addEventListener("resize",resize); resize();
+
+/* ---------- main loop ---------- */
+let last=0,acc=0;
+function frame(n){ acc+=Math.min(.1,(n-last)/1000||0); last=n; while(acc>=DT){step();acc-=DT;} draw(); requestAnimationFrame(frame); }
+genWorld(); door=commons[ri(commons.length)]; Object.assign(p,commons[ri(commons.length)]);
+card("Echowick",["Gather the shards. Light the lamp. Do not meet yourself.",...(target?[`A friend scored ${target} in this town. Beat them.`]:[])],target?"Take the challenge":"Play",newGame,
+  touch?"":"<dl><dt>WASD or arrows</dt><dd>Walk</dd><dt>Q and E</dt><dd>Shift between ages</dd><dt>Hold Space</dt><dd>Unwind time</dd></dl>");
+addButton("Today's town",playDaily);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
